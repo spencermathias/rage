@@ -6,11 +6,20 @@ const rageStateMachineClass = require('./rageStateMachine.js')
 
 app.use("./htmlRage")
 
+const GameColors = {
+    Spectator: "rgb(68, 68, 68)",
+    Server: "rgb(255, 255, 0)",
+    Ready: "rgb(0, 255, 0)",
+    NotReady: "rgb(255, 0, 0)",
+    NotYourTurn: "rgb(0, 0, 255)",
+    GameError: "rgb(255, 0, 0)",
+}
 
-rageStateMachine = new rageStateMachineClass.machine()
+const rageStateMachine = new rageStateMachineClass.machine()
 rageStateMachine.main()
 
 io.sockets.on('connection',function(socket){
+    socket.userData = {};
     rageStateMachine.addPlayer(socket.id)
 
     comms.message(socket,'connection established',GameColors.Server)
@@ -22,24 +31,25 @@ io.sockets.on('connection',function(socket){
 		comms.message( io.sockets, "Type 'kick' to kick disconnected players", GameColors.Server);
         console.log("disconnected: " + socket.userData.userName + ": " + socket.id);
     });
-/*
+
     socket.on('oldId', function(id){
 		console.log("oldID:", id);
-        let oldPlayer = players.findIndex((player)=>{id == player.ID})
+        let oldPlayer = rageStateMachine.players.findIndex((player)=>{id == player.ID})
         if(oldPlayer != -1){
-            console.log("found old player!", players[oldPlayer].userData.username, socket.userData.userName);
-            socket.userData = players[oldPlayer].userData;
-            players[oldPlayer] = socket.userData;
+            console.log("found old player!", rageStateMachine.players[oldPlayer].userData.username, socket.userData.userName);
+            socket.userData = rageStateMachine.players[oldPlayer].userData;
+            rageStateMachine.players[oldPlayer] = socket.userData;
             socket.emit('cards', socket.userData.cards);
             updateTurnColor();
         } else {
-            console.log(__line, "new player");
+            console.log("new player");
         }
 		
 	});
-*/
+
     socket.on("userName", function(userName) {
         socket.userData.userName = userName;
+        rageStateMachine.updatePlayerName(socket.id,userName);
         //socket.userData.ready = false;
         console.log("added new user: " + socket.userData.userName);
 		comms.message(io.sockets, "" + socket.userData.userName + " has joined!", GameColors.Server);
@@ -48,6 +58,11 @@ io.sockets.on('connection',function(socket){
 
     socket.on("ready", function(ready) {
         rageStateMachine.currentState.updatePlayerReady(rageStateMachine.players,socket.id,ready);
+        socket.emit('showBoard', {
+            titleColor:GameColors[ready ? "Ready" : "NotReady"],
+            displayGameBoard:rageStateMachine.currentState.name == "LOBBY"
+        });
+        updateUsers();
     });
 
     socket.on('receiveBid',function(bidAmount) {
@@ -55,8 +70,8 @@ io.sockets.on('connection',function(socket){
     });
 
     socket.on('cardSelected',async function(card){
-        player = rageStateMachine.GetPlayerInfo(rageStateMachine,socket.id)
-        if (player.hand.some((handcard)=>{handcard == card})){
+        player = rageStateMachine.getPlayerInfo(rageStateMachine,socket.id)
+        if (player.hand.some((handCard)=>{handCard == card})){
             const turnState = await player.myTurn
             rageFunctions.playedCard(card,player.hand,turnState.ledSuit).then(
                 (result)=>{
@@ -72,3 +87,26 @@ io.sockets.on('connection',function(socket){
         
     });
 })
+//send showBoard to all users when rageStateMachine allReady is resolved
+rageStateMachine.allReady.then(()=>{
+    io.sockets.emit('showBoard',{
+        titleColor:GameColors.NotYourTurn,
+        displayGame:true
+    })
+})
+/**
+ * Updates the users array by mapping over the players in the rageStateMachine.
+ * For each player, it extracts all attributes except for the 'cards' attribute.
+ * 
+ * @function updateUsers
+ * @returns {void} This function does not return anything.
+ */
+function updateUsers(){
+    let users = []
+    users = rageStateMachine.players.map((player) => {
+        //By listing the attributes we want to exclude, we can extract all other attributes
+        const { cards,id, ...userDataWithoutCards } = player;
+        return userDataWithoutCards;
+    });
+    io.sockets.emit('userList',users)
+}

@@ -3,7 +3,7 @@
 var localAddress = window.location.href;
 
 
-var socket = io(localAddress)//Addresses.publicAddress); //try public address
+var socket = clientComms(localAddress)//Addresses.publicAddress); //try public address
 
 var trylocal = 0;
 socket.on('connect_error',function(error){
@@ -76,7 +76,7 @@ socket.on("message",function(message){
 		be executed . The Callback function gets the dat sent from the server 
 	*/
 	//console.log("Message from the server arrived")
-	message = JSON.parse(message);
+	//message = JSON.parse(message);
 	console.log(message); /*converting the data into JS object */
 	
 	$('#chatlog').append('<div style="color:'+message.color+'">'+message.data+'</div>'); /*appending the data on the page using Jquery */
@@ -111,8 +111,13 @@ socket.on('userList',function(data){
 
 socket.on('showBoard',function(data){
 	$('#title').css('color', data.titleColor);
-	$('#content').css('display', data.displayTitle);
-	$('#gameBoard').css('display', data.displayGame);
+	if(data.displayGame == true){
+		$('#content').css('display', 'none');
+		$('#gameBoard').css('display', 'flex');
+	}else{
+		$('#content').css('display', 'flex');
+		$('#gameBoard').css('display', 'none');
+	}
 	resizeCanvas();
 });
 
@@ -416,12 +421,15 @@ function drawSelected(radius){
 	for( i = 0; i < userList.length; i += 1){
 		card = userList[i].cardSelected;
 		//console.log(card);
-		if( card.type === 'number' ){
+		if( !card ){
+			continue;
+		}
+		if( card.number ){
 			text = '' + card.number;
 			fontSize = width/2;
 			textSlant = false;
 		} else {
-			text = '' + card.type;
+			text = '' + card.word;
 			fontSize = Math.sqrt(width*width+height*height)/text.length;
 			textSlant = true;
 		}

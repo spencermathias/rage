@@ -206,6 +206,12 @@ class machine{
         this.players = ReadyPlayers;
         this.WaitingPlayers = NotReadyPlayers;
     }
+    updatePlayerName(playerID,userName){
+        let playerIndex = this.players.findIndex((player)=>player.id == playerID)
+        if(playerIndex!=-1){
+            this.players[playerIndex].userName = userName;
+        }
+    }        
     async main(){
         this.currentState = AvailableStates.LOBBY;
         this.playerBounds = this.currentState.initialize();
