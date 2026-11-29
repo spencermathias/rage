@@ -1,7 +1,63 @@
 "use strict";
 
 (function() {
-    var socket = io();
+    function createLobbySocket() {
+        var transport = io(window.location.href);
+        var listeners = Object.create(null);
+
+        function dispatch(event, data) {
+            (listeners[event] || []).slice().forEach(function(listener) {
+                listener(data);
+            });
+        }
+
+        transport.on("connect", function() {
+            transport.emit("sendUsername", {
+                ID: localStorage.commsID,
+                name: localStorage.rageUserName || "Player",
+                data: localStorage.rageUserName || "Player"
+            }, function(response) {
+                if (response === "return") {
+                    window.location.href = "/";
+                    return;
+                }
+                localStorage.commsID = response;
+                dispatch("connect");
+            });
+        });
+        transport.on("gameCommands", function(message) {
+            dispatch(message.command, message.data);
+        });
+        transport.on("message", function(message) {
+            dispatch("message", message);
+        });
+        transport.on("disconnect", function(reason) {
+            dispatch("disconnect", reason);
+        });
+
+        return {
+            on: function(event, listener) {
+                if (!listeners[event]) {
+                    listeners[event] = [];
+                }
+                listeners[event].push(listener);
+                return this;
+            },
+            emit: function(event, payload, callback) {
+                if (typeof payload === "function") {
+                    callback = payload;
+                    payload = undefined;
+                }
+                transport.emit("gameCommands", {
+                    command: event,
+                    data: payload
+                }, callback);
+                return this;
+            }
+        };
+    }
+
+    var socket = window.location.pathname === "/" ? io() : createLobbySocket();
     var state = null;
     var rules = null;
     var editingOptions = false;

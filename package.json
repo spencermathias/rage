@@ -2,9 +2,9 @@
   "name": "rage3",
   "version": "0.1.0",
   "private": true,
-  "main": "rageServer.js",
+  "main": "RageServer.js",
   "scripts": {
-    "start": "node rageServer.js",
+    "start": "node RageServer.js",
     "test": "mocha test/**/*.test.js",
     "coverage": "c8 --reporter=text --reporter=html mocha test/**/*.test.js"
   },

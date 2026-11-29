@@ -15,10 +15,12 @@ function createServer(options) {
     options = options || {};
     var app = express();
     var staticDirectory = options.staticDirectory || path.join(__dirname, "htmlRage");
-    app.use(express.static(staticDirectory));
+    if (options.serveStatic !== false) {
+        app.use(express.static(staticDirectory));
+    }
 
     var server = http.createServer(app);
-    var io = new SocketServer(server, options.socketOptions || {});
+    var io = options.io || new SocketServer(server, options.socketOptions || {});
     var engine = options.engine || GameEngine.createGameEngine({
         options: options.gameOptions,
         gracePeriodMs: options.gracePeriodMs,

@@ -8,17 +8,18 @@ var styles = fs.readFileSync(path.join(__dirname, "../htmlRage/css/styles.css"),
 var clientPath = path.join(__dirname, "../htmlRage/js/rageClient.js");
 var currentBrowser;
 
-function createBrowser(width, height) {
+function createBrowser(width, height, url) {
     var canvasWidth = width || 800;
     var canvasHeight = height || 500;
     var dom = new JSDOM(html, {
         runScripts: "outside-only",
-        url: "http://localhost/"
+        url: url || "http://localhost/"
     });
     var emitted = [];
     var listeners = {};
     var drawing = [];
     var rectangles = [];
+    var ioAddress;
     var socket = {
         on: function(event, listener) {
             listeners[event] = listener;
@@ -75,13 +76,17 @@ function createBrowser(width, height) {
     global.window = dom.window;
     global.document = dom.window.document;
     global.localStorage = dom.window.localStorage;
-    global.io = function() { return socket; };
+    global.io = function(address) {
+        ioAddress = address;
+        return socket;
+    };
     delete require.cache[require.resolve(clientPath)];
     require(clientPath);
     currentBrowser = dom;
     return {
         dom: dom,
         socket: socket,
+        ioAddress: ioAddress,
         emitted: emitted,
         drawing: drawing,
         rectangles: rectangles
@@ -152,6 +157,52 @@ describe("RAGE browser client", function() {
         expect(browser.dom.window.document.querySelector("#chatlog script")).to.equal(null);
         expect(browser.dom.window.document.querySelector("#chatlog").textContent)
             .to.equal("<script>alert(1)</script>");
+    });
+
+    it("uses the lobby handshake and bridges acknowledged game commands", function() {
+        var browser = createBrowser(800, 500,
+            "http://localhost/RageConnect/?ID=RageConnect3");
+        expect(browser.ioAddress).to.equal(browser.dom.window.location.href);
+
+        browser.socket.trigger("connect");
+        var handshake = lastEmitted(browser, "sendUsername");
+        expect(handshake.payload.name).to.equal("Player");
+        expect(lastEmitted(browser, "gameCommands")).to.equal(undefined);
+        handshake.callback("lobby-player-id");
+        expect(browser.dom.window.localStorage.commsID).to.equal("lobby-player-id");
+
+        var joinRequest = lastEmitted(browser, "gameCommands");
+        expect(joinRequest.payload.command).to.equal("join");
+        expect(joinRequest.payload.data.userName).to.equal("Player");
+
+        browser.socket.trigger("gameCommands", {
+            command: "gameState",
+            data: {
+                phase: "bidding",
+                round: 0,
+                roundSize: 1,
+                currentTurn: "public-id",
+                leader: "public-id",
+                players: [],
+                table: [],
+                trumpCard: null,
+                self: {
+                    playerId: "public-id",
+                    userName: "Player",
+                    role: "player",
+                    ready: false,
+                    bidSubmitted: false,
+                    hand: []
+                }
+            }
+        });
+        browser.dom.window.document.querySelector("#bidArray button").click();
+        var bidRequest = lastEmitted(browser, "gameCommands");
+        expect(bidRequest.payload.command).to.equal("bid");
+        expect(bidRequest.payload.data).to.equal(0);
+        bidRequest.callback({ ok: false, error: "Not your turn." });
+        expect(browser.dom.window.document.getElementById("activityLog").textContent)
+            .to.contain("Not your turn.");
     });
 
     it("keeps activity separate from chat and deduplicates private error alerts", function() {

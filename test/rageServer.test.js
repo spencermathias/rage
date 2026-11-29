@@ -1,7 +1,7 @@
 var expect = require("chai").expect;
 var http = require("http");
 var ioClient = require("socket.io-client");
-var createServer = require("../rageServer").createServer;
+var createServer = require("../RageServer").createServer;
 
 function listen(server) {
     return new Promise(function(resolve) {

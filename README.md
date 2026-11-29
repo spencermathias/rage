@@ -1,6 +1,6 @@
 # RAGE3
 
-RAGE3 runs as a standalone Express and Socket.IO game server.
+RAGE3 runs standalone or as a game hosted by allGameLobby.
 
 ## Run
 
@@ -10,6 +10,8 @@ npm start
 ```
 
 The server listens on port `8081` and binds to `0.0.0.0`. Open `http://localhost:8081/` on the host machine, or use the host's LAN address from another device.
+
+To host Rage in allGameLobby, keep this folder under `games/Rage` and start the lobby server. The lobby discovers `serverconfig.js` and starts `rageLobbyServer.js` as a child process; it serves the game client and routes Socket.IO game actions through its shared connection. The standalone `npm start` server remains available for local play and testing.
 
 The Options dialog is available from Rules during a game. Round sizes already dealt or in progress are locked; other changes apply to future deals. Player-cap changes take effect after the current game. The options control round sizes, card colors, cards per color, trump, and wild count (default 2).
 
