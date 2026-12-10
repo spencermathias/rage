@@ -21,9 +21,11 @@ The player limit is recalculated from those settings as:
 floor((number of colors * cards per color - (trump enabled ? 1 : 0)) / largest round size)
 ```
 
-The reserved card is used as trump when trump is enabled. During a deal, bids remain private until every active player has selected a bid; a player can revise their selection until then. Round points appear after each trick, and each completed trick remains visible briefly before the next play.
+The reserved card is used as trump when trump is enabled. During a deal, bids remain private until every active player has selected a bid; a player can revise their selection until then. While bidding, green player names have bid and red names are still waiting. Round points appear after each trick, and each completed trick remains visible briefly before the next play.
 
-Spectators can request to join; a strict majority of connected players must approve. Unapproved requests expire at the next round boundary, while approved requests wait for an available player slot. New players start with the rounded average of current players' settled scores and no round points or tricks.
+In the lobby, a player can become a spectator at any time. Another player can move an unready player to spectator once two players are ready, or move a ready player to spectator while at least two ready players remain. A disconnected player who was ready requires removal votes from two other connected players; other disconnected lobby players can be removed immediately. During a game, removing a disconnected player who blocks the current phase requires a strict majority of the other connected players, with at least two votes.
+
+Spectators can change their name while a game is active. Rejoining in the lobby is immediate when a player slot is available; during an active game, a strict majority of active players must approve before they join at the next round. New players start with the rounded average of current players' settled scores and no round points or tricks.
 
 Reconnect tokens are stored in the browser and preserve a player's in-memory session across temporary disconnects. Game state is not persisted across a server restart.
 

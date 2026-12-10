@@ -68,6 +68,7 @@
     var recentActivityIds = [];
     var activityCounter = 0;
     var activityUnread = 0;
+    var chatUnread = 0;
     var canvas = document.getElementById("gameBoard");
     var context = canvas.getContext("2d");
     var subtitle = document.getElementById("subtitle");
@@ -75,6 +76,9 @@
     var lobbyControls = document.getElementById("lobbyControls");
     var userNameInput = document.getElementById("userName");
     var readyButton = document.getElementById("readyButton");
+    var makeSpectatorButton = document.getElementById("makeSpectatorButton");
+    var spectatorNameControls = document.getElementById("spectatorNameControls");
+    var spectatorUserName = document.getElementById("spectatorUserName");
     var bidOverlay = document.getElementById("bidOverlay");
     var mobileHand = document.getElementById("mobileHand");
     var endGameButton = document.getElementById("endGameButton");
@@ -87,9 +91,11 @@
     var activityTab = document.getElementById("activityTab");
     var chatTab = document.getElementById("chatTab");
     var activityBadge = document.getElementById("activityBadge");
+    var chatBadge = document.getElementById("chatBadge");
     var activityAlert = document.getElementById("activityAlert");
     var activityAlertMessage = document.getElementById("activityAlertMessage");
     var wildEditor = document.getElementById("wildEditor");
+    var wildColorChoices = document.getElementById("wildColorChoices");
     var wildColor = document.getElementById("wildColor");
     var wildRank = document.getElementById("wildRank");
     var wildCardId = null;
@@ -103,6 +109,9 @@
         if (showingActivity) {
             activityUnread = 0;
             activityBadge.textContent = "";
+        } else {
+            chatUnread = 0;
+            chatBadge.textContent = "";
         }
     }
 
@@ -211,10 +220,22 @@
             chatLog.removeChild(chatLog.firstChild);
         }
         chatLog.scrollTop = chatLog.scrollHeight;
+        var isOwnMessage = message.isOwnMessage === true ||
+            message.isOwnMessage !== false &&
+                String(message.data || "").indexOf("You: ") === 0;
+        if (!isOwnMessage && chatPanel.style.display === "none") {
+            chatUnread += 1;
+            chatBadge.textContent = chatUnread > 99 ? "99+" : String(chatUnread);
+        }
     }
 
     function updateUserList(players) {
         var list = document.getElementById("userlist");
+        var readyPlayerCount = state && state.phase === "lobby" ?
+            players.filter(function(player) {
+                return player.role === "player" && player.ready &&
+                    player.status === "connected";
+            }).length : 0;
         list.textContent = "";
         players.forEach(function(player) {
             var line = document.createElement("div");
@@ -227,50 +248,93 @@
                 player.userName + " (" + player.role + ")";
             line.textContent = userText +
                 (player.ready ? " - ready" : "") +
+                (player.wasReadyAtDisconnect ? " - was ready" : "") +
+                (state && state.phase === "bidding" && player.role === "player" &&
+                    player.status === "connected" ?
+                    player.bidSubmitted ? " - finished bidding" : " - still needs to bid" : "") +
                 (player.status === "disconnected" ? " - disconnected" : "");
-            line.style.color = state && player.id === state.currentTurn ? "#0000ff" : player.color;
+            line.style.color = player.status === "disconnected" ? "#ff0000" :
+                state && state.phase === "bidding" && player.role === "player" ?
+                    player.bidSubmitted ? "#008000" : "#cc0000" :
+                    state && player.id === state.currentTurn ? "#0000ff" : player.color;
             if (player.id === publicId) {
                 line.style.fontWeight = "bold";
             }
             if (player.status === "disconnected" && player.role === "player" &&
                 state && state.self && state.self.role === "player") {
-                var removeButton = document.createElement("button");
-                removeButton.type = "button";
-                removeButton.textContent = "Remove";
-                removeButton.setAttribute("aria-label",
-                    "Remove disconnected player " + player.userName);
-                removeButton.addEventListener("click", function() {
-                    request("removePlayer", player.id);
+                var removeLabel = "Remove";
+                if (state.phase !== "lobby" || player.wasReadyAtDisconnect) {
+                    removeLabel = player.removalAcceptedByViewer ?
+                        "Vote recorded (" + player.removalApprovalCount + "/" +
+                            player.removalApprovalRequired + ")" :
+                        "Remove (" + player.removalApprovalCount + "/" +
+                            player.removalApprovalRequired + ")";
+                }
+                if (!(player.removalAcceptedByViewer &&
+                    (state.phase !== "lobby" || player.wasReadyAtDisconnect))) {
+                    var removeButton = document.createElement("button");
+                    removeButton.type = "button";
+                    removeButton.textContent = removeLabel;
+                    removeButton.setAttribute("aria-label",
+                        "Remove disconnected player " + player.userName);
+                    removeButton.addEventListener("click", function() {
+                        request("removePlayer", player.id);
+                    });
+                    line.appendChild(document.createTextNode(" "));
+                    line.appendChild(removeButton);
+                } else {
+                    var voteStatus = document.createElement("span");
+                    voteStatus.textContent = " " + removeLabel;
+                    line.appendChild(voteStatus);
+                }
+            }
+            var canMakeSpectator = state && state.phase === "lobby" && state.self &&
+                state.self.role === "player" && player.role === "player" &&
+                player.status === "connected" && player.id !== publicId &&
+                (!player.ready && readyPlayerCount >= 2 ||
+                    player.ready && readyPlayerCount > 2);
+            if (canMakeSpectator) {
+                var spectatorButton = document.createElement("button");
+                spectatorButton.type = "button";
+                spectatorButton.textContent = "Make spectator";
+                spectatorButton.setAttribute("aria-label",
+                    "Make " + player.userName + " a spectator");
+                spectatorButton.addEventListener("click", function() {
+                    request("makeSpectator", player.id);
                 });
                 line.appendChild(document.createTextNode(" "));
-                line.appendChild(removeButton);
+                line.appendChild(spectatorButton);
             }
             if (state && state.self && state.self.role === "player" &&
                 player.role !== "player" && player.joinRequested &&
-                !player.joinApproved && !player.joinAcceptedByViewer) {
+                state.phase !== "lobby" && !player.joinApproved &&
+                !player.joinAcceptedByViewer) {
                 var acceptButton = document.createElement("button");
                 acceptButton.type = "button";
                 acceptButton.className = "joinRequestButton";
-                acceptButton.textContent = "Accept for next round";
+                acceptButton.textContent = "Approve rejoin (" +
+                    player.joinApprovalCount + "/" + player.joinApprovalRequired + ")";
                 acceptButton.setAttribute("aria-label",
-                    "Accept " + player.userName + " for next round");
+                    "Approve " + player.userName + " rejoining as a player");
                 acceptButton.addEventListener("click", function() {
                     request("acceptJoin", player.id);
                 });
                 line.appendChild(acceptButton);
             } else if (state && state.self && state.self.role === "player" &&
                 player.role !== "player" && player.joinRequested &&
-                player.joinAcceptedByViewer && !player.joinApproved) {
+                state.phase !== "lobby" && player.joinAcceptedByViewer &&
+                !player.joinApproved) {
                 var acceptedText = document.createElement("span");
                 acceptedText.className = "joinRequestButton";
-                acceptedText.textContent = "Accepted (" + player.joinApprovalCount +
-                    "/" + player.joinApprovalRequired + ")";
+                acceptedText.textContent = "Approved by you (" +
+                    player.joinApprovalCount + "/" + player.joinApprovalRequired + ")";
                 line.appendChild(acceptedText);
             } else if (state && state.self && state.self.role === "player" &&
                 player.role !== "player" && player.joinApproved) {
                 var approvedText = document.createElement("span");
                 approvedText.className = "joinRequestButton";
-                approvedText.textContent = "Approved - waiting for a slot";
+                approvedText.textContent = state.phase === "lobby" ?
+                    "Rejoined" : "Rejoining when a slot is available";
                 line.appendChild(approvedText);
             }
             if (state && state.self && player.id === publicId &&
@@ -279,7 +343,7 @@
                 joinButton.type = "button";
                 joinButton.className = "joinRequestButton";
                 joinButton.textContent = player.joinRequested ?
-                    "Cancel join request" : "Request to join";
+                    "Cancel rejoin" : "Rejoin as player";
                 joinButton.addEventListener("click", function() {
                     request(player.joinRequested ? "cancelJoinRequest" : "requestJoin", null);
                 });
@@ -302,20 +366,44 @@
             return;
         }
         wildCardId = card.id;
-        wildColor.textContent = "";
-        (state.dealColors || state.options.cardOptions.colors).forEach(function(color) {
-            var option = document.createElement("option");
-            option.value = color;
-            option.textContent = color;
-            wildColor.appendChild(option);
+        wildColorChoices.textContent = "";
+        var colors = state.dealColors || state.options.cardOptions.colors;
+        colors.forEach(function(color, index) {
+            var choice = document.createElement("button");
+            choice.type = "button";
+            choice.className = "wild-color-choice";
+            choice.setAttribute("aria-label", "Color " + (index + 1));
+            choice.setAttribute("aria-pressed", "false");
+            choice.setAttribute("data-color", color);
+            var swatch = document.createElement("span");
+            swatch.className = "wild-color-swatch";
+            swatch.setAttribute("aria-hidden", "true");
+            swatch.style.backgroundColor = color;
+            choice.appendChild(swatch);
+            var label = document.createElement("span");
+            label.textContent = "Color " + (index + 1);
+            choice.appendChild(label);
+            choice.addEventListener("click", function() {
+                selectWildColor(color);
+            });
+            wildColorChoices.appendChild(choice);
         });
         if (card.configured) {
-            wildColor.value = card.color;
+            selectWildColor(card.color);
             wildRank.value = String(card.number);
         } else {
+            selectWildColor(colors[0]);
             wildRank.value = "";
         }
         wildEditor.style.display = "block";
+    }
+
+    function selectWildColor(color) {
+        wildColor.value = color;
+        wildColorChoices.querySelectorAll(".wild-color-choice").forEach(function(choice) {
+            choice.setAttribute("aria-pressed",
+                String(choice.getAttribute("data-color") === color));
+        });
     }
 
     function attemptPlayCard(card) {
@@ -564,8 +652,9 @@
             var angle = relativeIndex * step;
             context.textAlign = "center";
             context.fillStyle = player.status === "disconnected" ? "#ff0000" :
-                (player.id === state.currentTurn ? "#0000ff" :
-                    state.phase === "bidding" ? "#ff0000" : "#ffffff");
+                state.phase === "bidding" ?
+                    player.bidSubmitted ? "#008000" : "#cc0000" :
+                    player.id === state.currentTurn ? "#0000ff" : "#ffffff";
             context.font = "bold " + nameFontSize + "px Arial";
             context.save();
             context.translate(centerX, centerY);
@@ -681,7 +770,8 @@
             bidArray.appendChild(button);
         }
         document.getElementById("bidHelp").textContent =
-            "Your bid is private. Choose another number to revise it until everyone has picked.";
+            "Your bid is private and can be revised until everyone has picked. " +
+            "Green names have bid; red names still need to bid.";
         document.getElementById("leadMessage").style.display =
             state.leader === publicId ? "block" : "none";
     }
@@ -700,6 +790,13 @@
             readyButton.textContent = state.self.ready ? "Not ready" : "Ready";
             readyButton.disabled = state.self.role !== "player" ||
                 state.phase !== "lobby";
+            makeSpectatorButton.style.display =
+                state.self.role === "player" && state.phase === "lobby" ?
+                    "inline-block" : "none";
+            spectatorNameControls.style.display =
+                state.self.role === "spectator" && state.phase !== "lobby" ?
+                    "flex" : "none";
+            spectatorUserName.value = state.self.userName;
             endGameButton.style.display =
                 endGamePrompted && state.phase !== "lobby" &&
                     state.self.role === "player" ?
@@ -840,6 +937,13 @@
         request("userName", userNameInput.value);
         localStorage.setItem("rageUserName", userNameInput.value);
     });
+    document.getElementById("spectatorNameButton").addEventListener("click", function() {
+        request("userName", spectatorUserName.value);
+        localStorage.setItem("rageUserName", spectatorUserName.value);
+    });
+    makeSpectatorButton.addEventListener("click", function() {
+        request("makeSpectator", null);
+    });
     readyButton.addEventListener("click", function() {
         if (state && state.self) {
             request("ready", !state.self.ready);
@@ -892,6 +996,10 @@
     });
     document.getElementById("submitWild").addEventListener("click", function() {
         if (wildCardId === null) {
+            return;
+        }
+        if (!wildColor.value) {
+            showError("Select a color for the wild card.");
             return;
         }
         if (!wildRank.value.trim() || !Number.isSafeInteger(Number(wildRank.value))) {

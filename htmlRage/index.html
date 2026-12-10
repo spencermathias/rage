@@ -39,7 +39,8 @@
 							<div id='zeroRoundrules'><p> In the rounds that say 0 cards all of the other players cards are shown to you and your
 							own card is hidden. You get to make your bid using this information </p></div>
 							<p><b>Bidding:</b> After looking at your cards, select the number of tricks you expect to take. Your bid stays private, and you may revise it until every player has made their first selection.</p>
-							<p><b>Joining a game:</b> Spectators may request to join. A strict majority of connected players must accept; approved requests join at the next round when a player slot is available.</p>
+							<p><b>Joining a game:</b> Spectators may rejoin immediately when a lobby slot is available. During a game, a strict majority of active players must approve; approved spectators join at the next round when a player slot is available.</p>
+							<p><b>Lobby roles:</b> Players may become spectators at any time. Another player may become a spectator once two players are ready, provided at least two remain ready. Removing a disconnected player who was ready requires two other connected players' votes; other disconnected lobby players may be removed immediately.</p>
 							<p><b>Play:</b></p>
 							<nav id="play"><ol>
 								<li>The player indicated in the chat window as leading the round selects a card from their hand. 
@@ -109,8 +110,9 @@
 						<div class="modal-content wild-editor-content" onclick="stopclick(event)">
 							<span class="close" id="closeWildEditor">&times;</span>
 							<p><b>Edit Wild</b></p>
-							<label for="wildColor">Color</label>
-							<select id="wildColor"></select>
+							<div class="wild-color-label">Color</div>
+							<div id="wildColorChoices" role="group" aria-label="Wild color"></div>
+							<input id="wildColor" type="hidden">
 							<label for="wildRank">Rank</label>
 							<input id="wildRank" type="number" step="1">
 							<button id="submitWild" type="button">Save wild</button>
@@ -131,7 +133,7 @@
 							<div id='9' class='bidButton'> 9 </div>
 							<div id='10' class='bidButton'> 10 </div>
 						</div>
-						<div id="bidHelp">Your bid is private. Choose another number to revise it until everyone has picked.</div>
+						<div id="bidHelp">Your bid is private and can be revised until everyone has picked. Green names have bid; red names still need to bid.</div>
 						<div id='leadMessage'>You start the round!</div>
 					</div>
 					<div id="content">
@@ -142,6 +144,7 @@
 							<input id="userName" type="text" maxlength="30" value="Player">
 							<button id="nameButton" type="button">Set name</button>
 							<button id="readyButton" type="button">Ready</button>
+							<button id="makeSpectatorButton" type="button">Become spectator</button>
 							<button id="rulesButton" type="button">Rules</button>
 							<button id="optionsButton" type="button">Options</button>
 						</div>
@@ -163,11 +166,16 @@
 						<div class="sidebar-heading">Players</div>
 						<div id="userlist" aria-label="Players in this game">Users here</div>
 					</div>
+					<div id="spectatorNameControls" aria-label="Spectator name controls">
+						<label for="spectatorUserName">Name</label>
+						<input id="spectatorUserName" type="text" maxlength="30" value="Player">
+						<button id="spectatorNameButton" type="button">Set name</button>
+					</div>
 					<div id="sidebarTabs" role="tablist" aria-label="Messages">
 						<button id="activityTab" type="button" role="tab" aria-selected="true"
 							aria-controls="activityPanel">Activity <span id="activityBadge"></span></button>
 						<button id="chatTab" type="button" role="tab" aria-selected="false"
-							aria-controls="chatPanel">Chat</button>
+							aria-controls="chatPanel">Chat <span id="chatBadge"></span></button>
 					</div>
 					<section id="activityPanel" role="tabpanel" aria-labelledby="activityTab">
 						<div id="activityLog" aria-live="polite" aria-relevant="additions"></div>

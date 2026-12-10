@@ -160,6 +160,8 @@ function createPlayer(playerId, role, userName) {
         role: role || playerRole.PLAYER,
         status: playerStatus.CONNECTED,
         ready: false,
+        readyAtDisconnect: false,
+        removalApprovals: [],
         hand: [],
         bid: null,
         bidSubmitted: false,
@@ -305,9 +307,13 @@ function createGameEngine(engineOptions) {
             throw new Error("spectator already has a join request");
         }
         spectator.joinRequested = true;
-        spectator.joinApproved = false;
+        spectator.joinApproved = state.phase === gameMode.LOBBY;
         spectator.joinApprovals = [];
         queueEvent("joinRequested", { userName: spectator.userName });
+        if (state.phase === gameMode.LOBBY) {
+            queueEvent("joinApproved", { userName: spectator.userName });
+            promoteApprovedParticipants(getPlayers(), false);
+        }
         return spectator;
     }
 
@@ -316,6 +322,22 @@ function createGameEngine(engineOptions) {
         return players.filter(function(player) {
             return player.status === playerStatus.CONNECTED;
         });
+    }
+
+    function removalVoters(targetId) {
+        var players = state.phase === gameMode.LOBBY ?
+            getActivePlayers() : activeGamePlayers();
+        return players.filter(function(player) {
+            return player.playerId !== targetId &&
+                player.status === playerStatus.CONNECTED;
+        });
+    }
+
+    function requiredRemovalApprovals(target) {
+        if (state.phase === gameMode.LOBBY) {
+            return target.readyAtDisconnect ? 2 : 1;
+        }
+        return Math.max(2, Math.floor(removalVoters(target.playerId).length / 2) + 1);
     }
 
     function acceptJoinRequest(requesterId, spectatorId) {
@@ -394,6 +416,7 @@ function createGameEngine(engineOptions) {
             throw new Error("only connected lobby players may change readiness");
         }
         player.ready = typeof ready === "boolean" ? ready : !player.ready;
+        player.readyAtDisconnect = false;
         queueEvent("playerReady", {
             userName: player.userName,
             ready: player.ready
@@ -579,6 +602,9 @@ function createGameEngine(engineOptions) {
     }
 
     function finishBidding() {
+        if (state.phase !== gameMode.BIDDING) {
+            return false;
+        }
         var players = activeGamePlayers();
         if (!players.every(function(player) { return player.bidSubmitted; })) {
             return false;
@@ -886,6 +912,7 @@ function createGameEngine(engineOptions) {
         }
         player.status = playerStatus.DISCONNECTED;
         player.disconnectedAt = now();
+        player.readyAtDisconnect = state.phase === gameMode.LOBBY && player.ready;
         player.ready = false;
         queueEvent("participantDisconnected", { userName: player.userName });
         return player;
@@ -898,6 +925,8 @@ function createGameEngine(engineOptions) {
         }
         player.status = playerStatus.CONNECTED;
         player.disconnectedAt = null;
+        player.readyAtDisconnect = false;
+        player.removalApprovals = [];
         queueEvent("participantReconnected", { userName: player.userName });
         return player;
     }
@@ -913,11 +942,19 @@ function createGameEngine(engineOptions) {
             target.status !== playerStatus.DISCONNECTED) {
             return { eligible: false, reason: "target is not disconnected" };
         }
+        if (state.phase === gameMode.LOBBY) {
+            if (target.readyAtDisconnect && getActivePlayers().filter(function(player) {
+                return player.playerId !== targetId;
+            }).length < 2) {
+                return {
+                    eligible: false,
+                    reason: "two connected players besides the ready player are required"
+                };
+            }
+            return { eligible: true, reason: "disconnected player removed from lobby" };
+        }
         if (now() - target.disconnectedAt < gracePeriodMs) {
             return { eligible: false, reason: "disconnect grace period has not elapsed" };
-        }
-        if (state.phase === gameMode.LOBBY) {
-            return { eligible: true, reason: "disconnected player removed from lobby" };
         }
         if (state.phase === gameMode.BIDDING && !target.bidSubmitted &&
             activeGamePlayers().every(function(player) {
@@ -937,24 +974,102 @@ function createGameEngine(engineOptions) {
             throw new Error(eligibility.reason);
         }
         var target = findParticipant(targetId);
+        var needsVote = state.phase !== gameMode.LOBBY || target.readyAtDisconnect;
+        if (needsVote) {
+            var eligibleVoters = removalVoters(targetId);
+            if (!eligibleVoters.some(function(player) {
+                return player.playerId === requesterId;
+            })) {
+                throw new Error("only connected active players may vote to remove a player");
+            }
+            if (target.removalApprovals.indexOf(requesterId) >= 0) {
+                throw new Error("you have already voted to remove this player");
+            }
+            target.removalApprovals.push(requesterId);
+            var approvalCount = target.removalApprovals.filter(function(id) {
+                return eligibleVoters.some(function(player) {
+                    return player.playerId === id;
+                });
+            }).length;
+            var requiredApprovals = requiredRemovalApprovals(target);
+            if (approvalCount < requiredApprovals) {
+                queueEvent("removalVoteRecorded", {
+                    userName: target.userName,
+                    approvalCount: approvalCount,
+                    requiredApprovals: requiredApprovals
+                });
+                return target;
+            }
+        }
         target.status = playerStatus.REMOVED;
         target.removedAt = now();
         target.removalReason = reason || eligibility.reason;
+        target.removalApprovals = [];
         queueEvent("participantRemoved", { userName: target.userName });
+        var targetIndex = gamePlayerIds.indexOf(targetId);
         gamePlayerIds = gamePlayerIds.filter(function(id) { return id !== targetId; });
+        gamePlayerIds.forEach(function(id, index) {
+            var player = findParticipant(id);
+            if (player) {
+                player.seat = index;
+            }
+        });
+        if (state.phase === gameMode.LOBBY) {
+            promoteApprovedParticipants(getPlayers(), false);
+        }
         if (state.phase === gameMode.PLAYING && state.currentTurn === targetId) {
             var remaining = activeGamePlayers();
-            var next = remaining.filter(function(player) {
-                return player.hand.length > 0;
-            });
-            state.currentTurn = next.length ?
-                next[target.seat % next.length].playerId : null;
+            var next = null;
+            for (var offset = 0; offset < remaining.length; offset += 1) {
+                var candidate = remaining[(targetIndex + offset) % remaining.length];
+                if (candidate.hand.length > 0) {
+                    next = candidate;
+                    break;
+                }
+            }
+            state.currentTurn = next ? next.playerId : null;
             state.leader = state.currentTurn;
             if (remaining.length > 0 && state.table.length === remaining.length) {
                 resolveTrick();
             }
         }
         finishBidding();
+        return target;
+    }
+
+    function makeSpectator(requesterId, targetId) {
+        var requester = findParticipant(requesterId);
+        var target = findParticipant(targetId || requesterId);
+        if (state.phase !== gameMode.LOBBY || !requester ||
+            requester.role !== playerRole.PLAYER ||
+            requester.status !== playerStatus.CONNECTED) {
+            throw new Error("only connected lobby players may change player roles");
+        }
+        if (!target || target.role !== playerRole.PLAYER ||
+            target.status !== playerStatus.CONNECTED) {
+            throw new Error("target is not a connected lobby player");
+        }
+        if (target.playerId !== requesterId) {
+            var readyPlayers = getActivePlayers().filter(function(player) {
+                return player.ready;
+            });
+            if (readyPlayers.length < MIN_PLAYERS ||
+                target.ready && readyPlayers.length <= MIN_PLAYERS) {
+                throw new Error(
+                    "at least two players must remain ready after changing another player's role"
+                );
+            }
+        }
+        target.role = playerRole.SPECTATOR;
+        target.ready = false;
+        target.readyAtDisconnect = false;
+        target.seat = null;
+        target.removalApprovals = [];
+        queueEvent("participantDemoted", {
+            userName: target.userName,
+            requesterName: requester.userName
+        });
+        promoteApprovedParticipants(getPlayers(), false);
         return target;
     }
 
@@ -1018,7 +1133,7 @@ function createGameEngine(engineOptions) {
                 return false;
             }
             player.role = playerRole.PLAYER;
-            player.seat = playerCount;
+            player.seat = intoCurrentGame ? gamePlayerIds.length : playerCount;
             player.ready = false;
             player.hand = [];
             player.bid = null;
@@ -1124,6 +1239,20 @@ function createGameEngine(engineOptions) {
                 role: player.role,
                 status: player.status,
                 ready: player.ready,
+                wasReadyAtDisconnect: player.readyAtDisconnect,
+                removalApprovalCount: player.removalApprovals.filter(function(id) {
+                    return removalVoters(player.playerId).some(function(voter) {
+                        return voter.playerId === id && voter.playerId !== player.playerId;
+                    });
+                }).length,
+                removalApprovalRequired: requiredRemovalApprovals(player),
+                removalAcceptedByViewer: viewerId ?
+                    player.removalApprovals.indexOf(viewerId) >= 0 &&
+                        removalVoters(player.playerId).some(function(voter) {
+                            return voter.playerId === viewerId;
+                        }) :
+                    false,
+                bidSubmitted: player.bidSubmitted,
                 color: player.status === playerStatus.DISCONNECTED ? "#ff0000" :
                     player.role === playerRole.PLAYER ? "#ffffff" : "#444444",
                 score: player.score +
@@ -1248,6 +1377,7 @@ function createGameEngine(engineOptions) {
         getPlayerByPublicId: findPlayerByPublicId,
         setPlayerName: setPlayerName,
         setReady: setReady,
+        makeSpectator: makeSpectator,
         setPhase: setPhase,
         startGame: startGame,
         startRound: startNextRound,

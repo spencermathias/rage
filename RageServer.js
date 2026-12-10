@@ -141,7 +141,7 @@ function createServer(options) {
                 broadcastActivity(
                     "system",
                     "Join request",
-                    data.userName + " asked to join as a player next round."
+                    data.userName + " asked to rejoin as a player."
                 );
             } else if (event.type === "joinApprovalRecorded") {
                 broadcastActivity(
@@ -154,7 +154,7 @@ function createServer(options) {
                 broadcastActivity(
                     "system",
                     "Join request approved",
-                    data.userName + " is approved to join at the next available round."
+                    data.userName + " can rejoin at the next available opportunity."
                 );
             } else if (event.type === "joinRequestCanceled") {
                 broadcastActivity(
@@ -174,6 +174,19 @@ function createServer(options) {
                 broadcastActivity("system", "Player reconnected", data.userName + " reconnected.");
             } else if (event.type === "participantRemoved") {
                 broadcastActivity("system", "Player removed", data.userName + " was removed.");
+            } else if (event.type === "removalVoteRecorded") {
+                broadcastActivity(
+                    "system",
+                    "Removal vote",
+                    data.approvalCount + " of " + data.requiredApprovals +
+                        " votes received to remove " + data.userName + "."
+                );
+            } else if (event.type === "participantDemoted") {
+                broadcastActivity(
+                    "system",
+                    "Player became a spectator",
+                    data.userName + " is now a spectator."
+                );
             } else if (event.type === "participantPromoted") {
                 broadcastActivity("system", "Player promoted", data.userName + " is now a player.");
             }
@@ -209,10 +222,11 @@ function createServer(options) {
         });
     }
 
-    function emitMessage(socket, text, color) {
+    function emitMessage(socket, text, color, isOwnMessage) {
         socket.emit("message", JSON.stringify({
             data: String(text),
-            color: color || "#ffff00"
+            color: color || "#ffff00",
+            isOwnMessage: Boolean(isOwnMessage)
         }));
     }
 
@@ -238,6 +252,15 @@ function createServer(options) {
             }
         } catch (error) {
             emitError(socket, error, callback);
+        }
+    }
+
+    function startGameIfReady() {
+        var activePlayers = engine.getActivePlayers();
+        if (activePlayers.length >= 2 && activePlayers.every(function(player) {
+            return player.ready;
+        })) {
+            engine.startGame();
         }
     }
 
@@ -332,11 +355,16 @@ function createServer(options) {
             socket.emit("endGamePrompt");
             return;
         }
-        emitMessage(socket, "You: " + parsed.message, "#ffffff");
+        emitMessage(socket, "You: " + parsed.message, "#ffffff", true);
         activeSockets.forEach(function(recipient, playerId) {
             if (recipient !== socket && recipient.connected) {
                 var sender = engine.getPlayerById(player.playerId);
-                emitMessage(recipient, sender.userName + ": " + parsed.message, "#ffffff");
+                emitMessage(
+                    recipient,
+                    sender.userName + ": " + parsed.message,
+                    "#ffffff",
+                    false
+                );
             }
         });
     }
@@ -366,13 +394,22 @@ function createServer(options) {
             action(socket, callback, function() {
                 engine.setReady(socket.data.playerId,
                     ready && typeof ready === "object" ? ready.ready : ready);
-                var activePlayers = engine.getActivePlayers();
-                if (activePlayers.length >= 2 && activePlayers.every(function(player) {
-                    return player.ready;
-                })) {
-                    engine.startGame();
-                }
+                startGameIfReady();
                 return engine.state.phase;
+            });
+        });
+
+        socket.on("makeSpectator", function(targetId, callback) {
+            action(socket, callback, function() {
+                var target = targetId ?
+                    engine.getPlayerByPublicId(targetId) :
+                    engine.getPlayerById(socket.data.playerId);
+                if (!target) {
+                    throw new Error("target participant was not found");
+                }
+                engine.makeSpectator(socket.data.playerId, target.playerId);
+                startGameIfReady();
+                return target.publicId;
             });
         });
 

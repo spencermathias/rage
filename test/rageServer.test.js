@@ -166,9 +166,14 @@ describe("standalone RAGE Socket.IO server", function() {
         var receivedChat = nextEvent(second, "message", function(value) {
             return JSON.parse(value).data === "Alice: hello";
         });
+        var senderEcho = nextEvent(first, "message", function(value) {
+            return JSON.parse(value).data === "You: hello";
+        });
         expect((await emitAck(first, "message", JSON.stringify({ message: "hello" }))).ok)
             .to.equal(true);
-        await receivedChat;
+        var messages = await Promise.all([receivedChat, senderEcho]);
+        expect(JSON.parse(messages[0]).isOwnMessage).to.equal(false);
+        expect(JSON.parse(messages[1]).isOwnMessage).to.equal(true);
         expect(joined[0].playerId).not.to.equal(joined[1].playerId);
     });
 
@@ -476,7 +481,7 @@ describe("standalone RAGE Socket.IO server", function() {
         expect(server.engine.getPlayerById(identity.token).status).to.equal("connected");
     });
 
-    it("allows individually removing a disconnected player from the lobby after the grace period", async function() {
+    it("allows immediately removing a disconnected unready player from the lobby", async function() {
         server = createServer({ gracePeriodMs: 0 });
         var port = await listen(server);
         var first = await connectClient(port);
@@ -495,9 +500,84 @@ describe("standalone RAGE Socket.IO server", function() {
         var removed = await emitAck(first, "removePlayer", identities[1].playerId);
         expect(removed.ok).to.equal(true);
         expect(server.engine.getPlayerById(identities[1].token).status).to.equal("removed");
+        expect(server.engine.state.phase).to.equal("lobby");
     });
 
-    it("removes a disconnected player when they block the current turn", async function() {
+    it("requires two removal votes for a disconnected lobby player who was ready", async function() {
+        server = createServer({ gracePeriodMs: 60000 });
+        var port = await listen(server);
+        var sockets = await Promise.all([
+            connectClient(port),
+            connectClient(port),
+            connectClient(port),
+            connectClient(port)
+        ]);
+        clients.push.apply(clients, sockets);
+        var joins = sockets.map(function(socket, index) {
+            var joined = nextEvent(socket, "joined");
+            socket.emit("join", { userName: "Player " + index });
+            return joined;
+        });
+        var identities = await Promise.all(joins);
+        await emitAck(sockets[0], "ready", true);
+        sockets[0].disconnect();
+        await waitFor(function() {
+            return server.engine.getPlayerById(identities[0].token).status === "disconnected";
+        });
+
+        var firstVote = await emitAck(sockets[1], "removePlayer", identities[0].playerId);
+        expect(firstVote.ok).to.equal(true);
+        expect(server.engine.getPlayerById(identities[0].token).status).to.equal("disconnected");
+        var secondVote = await emitAck(sockets[2], "removePlayer", identities[0].playerId);
+        expect(secondVote.ok).to.equal(true);
+        expect(server.engine.getPlayerById(identities[0].token).status).to.equal("removed");
+        expect(server.engine.state.phase).to.equal("lobby");
+    });
+
+    it("allows lobby players to become spectators and spectators to change names", async function() {
+        server = createServer();
+        var port = await listen(server);
+        var sockets = await Promise.all([
+            connectClient(port),
+            connectClient(port),
+            connectClient(port),
+            connectClient(port)
+        ]);
+        clients.push.apply(clients, sockets);
+        var joins = sockets.map(function(socket, index) {
+            var joined = nextEvent(socket, "joined");
+            socket.emit("join", { userName: "Player " + index });
+            return joined;
+        });
+        var identities = await Promise.all(joins);
+        await emitAck(sockets[0], "ready", true);
+        await emitAck(sockets[1], "ready", true);
+        await emitAck(sockets[2], "ready", true);
+
+        var demoted = await emitAck(sockets[0], "makeSpectator", identities[3].playerId);
+        expect(demoted.ok).to.equal(true);
+        expect(server.engine.getPlayerById(identities[3].token).role).to.equal("spectator");
+        expect(server.engine.state.phase).to.equal("bidding");
+        server.engine.setPhase("playing");
+        var renamed = await emitAck(sockets[3], "userName", "Changed spectator");
+        expect(renamed.ok).to.equal(true);
+        expect(server.engine.getPlayerById(identities[3].token).userName)
+            .to.equal("Changed spectator");
+        var activeRequest = await emitAck(sockets[3], "requestJoin", null);
+        expect(activeRequest.ok).to.equal(true);
+        expect(server.engine.getPlayerById(identities[3].token).joinApproved).to.equal(false);
+        await emitAck(sockets[0], "acceptJoin", identities[3].playerId);
+        expect(server.engine.getPlayerById(identities[3].token).joinApproved).to.equal(false);
+        await emitAck(sockets[1], "acceptJoin", identities[3].playerId);
+        expect(server.engine.getPlayerById(identities[3].token).joinApproved).to.equal(true);
+        server.engine.setPhase("lobby");
+        await emitAck(sockets[3], "cancelJoinRequest", null);
+        var rejoined = await emitAck(sockets[3], "requestJoin", null);
+        expect(rejoined.ok).to.equal(true);
+        expect(server.engine.getPlayerById(identities[3].token).role).to.equal("player");
+    });
+
+    it("requires two active player votes to remove a disconnected player blocking the turn", async function() {
         server = createServer({
             gracePeriodMs: 0,
             random: function() { return 0; },
@@ -505,35 +585,47 @@ describe("standalone RAGE Socket.IO server", function() {
                 cardsForRounds: [1],
                 cardOptions: {
                     colors: ["#ff0000", "#0000ff"],
-                    numPerSuit: 2
+                    numPerSuit: 3
                 }
             }
         });
         var port = await listen(server);
-        var first = await connectClient(port);
-        var second = await connectClient(port);
-        clients.push(first, second);
-        var firstJoin = nextEvent(first, "joined");
-        var secondJoin = nextEvent(second, "joined");
-        first.emit("join", { userName: "First" });
-        second.emit("join", { userName: "Second" });
-        var identities = await Promise.all([firstJoin, secondJoin]);
-        await emitAck(first, "ready", true);
-        await emitAck(second, "ready", true);
-        await emitAck(first, "bid", 0);
-        await emitAck(second, "bid", 0);
+        var players = await Promise.all([
+            connectClient(port),
+            connectClient(port),
+            connectClient(port),
+            connectClient(port)
+        ]);
+        clients.push.apply(clients, players);
+        var joins = players.map(function(socket, index) {
+            var joined = nextEvent(socket, "joined");
+            socket.emit("join", { userName: "Player " + index });
+            return joined;
+        });
+        var identities = await Promise.all(joins);
+        await Promise.all(players.map(function(socket) {
+            return emitAck(socket, "ready", true);
+        }));
+        await Promise.all(players.map(function(socket) {
+            return emitAck(socket, "bid", 0);
+        }));
         var current = server.engine.state.currentTurn;
         expect(current).to.be.a("string");
 
-        var targetIndex = server.engine.getPlayerById(current).playerId === identities[0].token ? 0 : 1;
+        var targetIndex = identities.findIndex(function(identity) {
+            return identity.token === current;
+        });
         var targetSocket = clients[targetIndex];
-        var otherSocket = clients[1 - targetIndex];
         targetSocket.disconnect();
         await waitFor(function() {
             return server.engine.getPlayerById(current).status === "disconnected";
         });
-        var removed = await emitAck(otherSocket, "removePlayer", identities[targetIndex].playerId);
-        expect(removed.ok).to.equal(true);
+        var voters = players.filter(function(socket, index) {
+            return index !== targetIndex;
+        });
+        await emitAck(voters[0], "removePlayer", identities[targetIndex].playerId);
+        expect(server.engine.getPlayerById(current).status).to.equal("disconnected");
+        await emitAck(voters[1], "removePlayer", identities[targetIndex].playerId);
         expect(server.engine.getPlayerById(current).status).to.equal("removed");
     });
 

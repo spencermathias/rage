@@ -18,6 +18,7 @@ function createBrowser(width, height, url) {
     var emitted = [];
     var listeners = {};
     var drawing = [];
+    var drawingColors = [];
     var rectangles = [];
     var ioAddress;
     var socket = {
@@ -45,7 +46,10 @@ function createBrowser(width, height, url) {
                 });
             },
             strokeRect: function() {},
-            fillText: function(text) { drawing.push(String(text)); },
+            fillText: function(text) {
+                drawing.push(String(text));
+                drawingColors.push({ text: String(text), color: this.fillStyle });
+            },
             strokeText: function(text) { drawing.push(String(text)); },
             measureText: function(text) {
                 var match = this.font.match(/([\d.]+)px/);
@@ -89,6 +93,7 @@ function createBrowser(width, height, url) {
         ioAddress: ioAddress,
         emitted: emitted,
         drawing: drawing,
+        drawingColors: drawingColors,
         rectangles: rectangles
     };
 }
@@ -218,8 +223,19 @@ describe("RAGE browser client", function() {
         expect(sidebarTabs.compareDocumentPosition(activityPanel) &
             browser.dom.window.Node.DOCUMENT_POSITION_FOLLOWING).to.not.equal(0);
 
+        browser.socket.trigger("message", {
+            data: "Other: unread message",
+            isOwnMessage: false
+        });
+        browser.socket.trigger("message", {
+            data: "You: my own message",
+            isOwnMessage: true
+        });
+        expect(document.getElementById("chatBadge").textContent).to.equal("1");
         document.getElementById("chatTab").click();
+        expect(document.getElementById("chatBadge").textContent).to.equal("");
         browser.socket.trigger("message", { data: "Hello from chat", color: "#ffffff" });
+        expect(document.getElementById("chatBadge").textContent).to.equal("");
         var activity = {
             id: "activity-error-1",
             type: "error",
@@ -259,6 +275,13 @@ describe("RAGE browser client", function() {
         document.getElementById("activityTab").click();
         expect(activityPanel.style.display).to.equal("flex");
         expect(document.getElementById("activityBadge").textContent).to.equal("");
+        browser.socket.trigger("message", {
+            data: "Other: another unread message",
+            isOwnMessage: false
+        });
+        expect(document.getElementById("chatBadge").textContent).to.equal("1");
+        document.getElementById("chatTab").click();
+        expect(document.getElementById("chatBadge").textContent).to.equal("");
     });
 
     it("renders legal bid controls and emits a selected bid", function() {
@@ -318,7 +341,7 @@ describe("RAGE browser client", function() {
         buttons[3].click();
         expect(lastEmitted(browser, "bid").payload).to.equal(3);
         expect(browser.dom.window.document.getElementById("bidHelp").textContent)
-            .to.contain("revise it");
+            .to.contain("revised until");
     });
 
     it("recreates the bid layout with a table, trump, hidden opponents and the player's hand", function() {
@@ -741,6 +764,165 @@ describe("RAGE browser client", function() {
         expect(title.style.display).to.equal("none");
     });
 
+    it("shows bidding progress and lobby spectator controls", function() {
+        var browser = createBrowser();
+        var document = browser.dom.window.document;
+        browser.socket.trigger("gameState", {
+            phase: "bidding",
+            roundSize: 1,
+            players: [{
+                id: "public-id",
+                userName: "Player",
+                role: "player",
+                status: "connected",
+                bidSubmitted: true,
+                bid: 0,
+                score: 0
+            }, {
+                id: "other-id",
+                userName: "Other",
+                role: "player",
+                status: "connected",
+                bidSubmitted: false,
+                bid: null,
+                score: 0
+            }],
+            self: {
+                playerId: "public-id",
+                userName: "Player",
+                role: "player",
+                hand: []
+            },
+            table: [],
+            trumpCard: null
+        });
+        expect(document.getElementById("userlist").textContent)
+            .to.contain("finished bidding");
+        expect(document.getElementById("userlist").textContent)
+            .to.contain("still needs to bid");
+        expect(document.getElementById("bidHelp").textContent)
+            .not.to.contain(" of ");
+        expect(document.getElementById("userlist").children[0].style.color)
+            .to.equal("rgb(0, 128, 0)");
+        expect(document.getElementById("userlist").children[1].style.color)
+            .to.equal("rgb(204, 0, 0)");
+        expect(browser.drawingColors.filter(function(item) {
+            return item.text === "Player";
+        }).slice(-1)[0].color).to.equal("#008000");
+        expect(browser.drawingColors.filter(function(item) {
+            return item.text === "Other";
+        }).slice(-1)[0].color).to.equal("#cc0000");
+
+        browser.socket.trigger("gameState", {
+            phase: "lobby",
+            players: [{
+                id: "public-id",
+                userName: "Player",
+                role: "player",
+                status: "connected",
+                ready: true
+            }, {
+                id: "ready-two",
+                userName: "Ready Two",
+                role: "player",
+                status: "connected",
+                ready: true
+            }, {
+                id: "ready-three",
+                userName: "Ready Three",
+                role: "player",
+                status: "connected",
+                ready: false
+            }, {
+                id: "not-ready",
+                userName: "Not Ready",
+                role: "player",
+                status: "connected",
+                ready: false
+            }],
+            self: {
+                playerId: "public-id",
+                userName: "Player",
+                role: "player",
+                ready: true,
+                hand: []
+            },
+            table: [],
+            trumpCard: null
+        });
+        var targetLine = Array.from(document.querySelectorAll("#userlist > div"))
+            .filter(function(line) { return line.textContent.indexOf("Not Ready") >= 0; })[0];
+        var makeSpectator = targetLine.querySelector("button");
+        expect(makeSpectator).to.not.equal(undefined);
+        makeSpectator.click();
+        expect(lastEmitted(browser, "makeSpectator").payload).to.equal("not-ready");
+        document.getElementById("makeSpectatorButton").click();
+        expect(lastEmitted(browser, "makeSpectator").payload).to.equal(null);
+    });
+
+    it("lets a spectator change their name during an active game", function() {
+        var browser = createBrowser();
+        var document = browser.dom.window.document;
+        browser.socket.trigger("gameState", {
+            phase: "playing",
+            players: [{
+                id: "spectator-id",
+                userName: "Spectator",
+                role: "spectator",
+                status: "connected"
+            }],
+            self: {
+                playerId: "spectator-id",
+                userName: "Spectator",
+                role: "spectator",
+                hand: []
+            },
+            table: [],
+            trumpCard: null
+        });
+        var controls = document.getElementById("spectatorNameControls");
+        expect(controls.style.display).to.equal("flex");
+        document.getElementById("spectatorUserName").value = "New name";
+        document.getElementById("spectatorNameButton").click();
+        expect(lastEmitted(browser, "userName").payload).to.equal("New name");
+    });
+
+    it("shows a visible swatch for each wild color before selection", function() {
+        var browser = createBrowser(400, 700);
+        var document = browser.dom.window.document;
+        browser.socket.trigger("gameState", {
+            phase: "bidding",
+            roundSize: 1,
+            dealColors: ["#ff0000", "#0000ff"],
+            players: [{
+                id: "public-id",
+                userName: "Player",
+                role: "player",
+                status: "connected"
+            }],
+            self: {
+                playerId: "public-id",
+                userName: "Player",
+                role: "player",
+                hand: [{ id: "wild-card", type: "wild", configured: false }]
+            },
+            table: [],
+            trumpCard: null
+        });
+        document.querySelector(".mobileWildEdit").click();
+
+        var choices = document.querySelectorAll(".wild-color-choice");
+        expect(choices).to.have.length(2);
+        expect(choices[0].textContent).to.equal("Color 1");
+        expect(choices[0].querySelector(".wild-color-swatch").style.backgroundColor)
+            .to.equal("rgb(255, 0, 0)");
+        expect(choices[1].querySelector(".wild-color-swatch").style.backgroundColor)
+            .to.equal("rgb(0, 0, 255)");
+        choices[1].click();
+        expect(document.getElementById("wildColor").value).to.equal("#0000ff");
+        expect(choices[1].getAttribute("aria-pressed")).to.equal("true");
+    });
+
     it("sends the configured rounds and deck options through the options event", function() {
         var browser = createBrowser();
         browser.dom.window.document.getElementById("optionsButton").click();
@@ -804,7 +986,7 @@ describe("RAGE browser client", function() {
             .to.equal("none");
     });
 
-    it("lets a spectator request entry and lets players approve the request", function() {
+    it("requires player approval for a spectator rejoining during a game", function() {
         var browser = createBrowser();
         var document = browser.dom.window.document;
         browser.socket.trigger("gameState", {
@@ -829,6 +1011,7 @@ describe("RAGE browser client", function() {
                 score: 0,
                 tricksWon: 0,
                 joinRequested: true,
+                joinApproved: false,
                 joinApprovalCount: 0,
                 joinApprovalRequired: 2,
                 joinAcceptedByViewer: false,
@@ -842,11 +1025,13 @@ describe("RAGE browser client", function() {
                 hand: []
             }
         });
-        var acceptButton = Array.from(document.querySelectorAll(".joinRequestButton"))
+        var approveButton = Array.from(document.querySelectorAll(".joinRequestButton"))
             .filter(function(button) { return button.tagName === "BUTTON"; })[0];
-        expect(acceptButton.textContent).to.equal("Accept for next round");
-        acceptButton.click();
+        expect(approveButton.textContent).to.contain("Approve rejoin");
+        approveButton.click();
         expect(lastEmitted(browser, "acceptJoin").payload).to.equal("spectator-id");
+        expect(document.getElementById("userlist").textContent)
+            .to.contain("Approve rejoin");
 
         browser.socket.trigger("gameState", {
             phase: "lobby",
@@ -868,7 +1053,7 @@ describe("RAGE browser client", function() {
         });
         var requestButton = Array.from(document.querySelectorAll(".joinRequestButton"))
             .filter(function(button) { return button.tagName === "BUTTON"; })[0];
-        expect(requestButton.textContent).to.equal("Request to join");
+        expect(requestButton.textContent).to.equal("Rejoin as player");
         requestButton.click();
         expect(lastEmitted(browser, "requestJoin").payload).to.equal(null);
     });

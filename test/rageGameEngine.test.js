@@ -230,9 +230,11 @@ describe("RAGE game engine", function() {
         var players = addReadyPlayers(engine, ["first", "second"]);
 
         engine.recordBid(players[0].playerId, 0);
-        expect(engine.getUserList(players[1].playerId).filter(function(player) {
+        var firstBidStatus = engine.getUserList(players[1].playerId).filter(function(player) {
             return player.id === players[0].publicId;
-        })[0].bid).to.equal(null);
+        })[0];
+        expect(firstBidStatus.bid).to.equal(null);
+        expect(firstBidStatus.bidSubmitted).to.equal(true);
 
         engine.recordBid(players[0].playerId, 1);
         expect(players[0].bid).to.equal(1);
@@ -350,7 +352,7 @@ describe("RAGE game engine", function() {
         expect(engine.state.trickReveal).to.equal(false);
     });
 
-    it("expires unapproved join requests and promotes a strict-majority approved spectator next round", function() {
+    it("promotes a spectator at the next round after they request to rejoin", function() {
         var engine = createEngine({
             options: {
                 cardsForRounds: [1, 1],
@@ -358,15 +360,14 @@ describe("RAGE game engine", function() {
             }
         });
         var players = addReadyPlayers(engine, ["first", "second"]);
-        var approved = engine.addSpectator("approved-token", "Approved");
-        var expired = engine.addSpectator("expired-token", "Expired");
-        engine.requestJoin(approved.playerId);
-        engine.requestJoin(expired.playerId);
-        engine.acceptJoinRequest(players[0].playerId, approved.playerId);
-        expect(approved.joinApproved).to.equal(false);
-        engine.acceptJoinRequest(players[1].playerId, approved.playerId);
-        expect(approved.joinApproved).to.equal(true);
-        expect(approved.role).to.equal(engineModule.playerRole.SPECTATOR);
+        var spectator = engine.addSpectator("spectator-token", "Spectator");
+        engine.requestJoin(spectator.playerId);
+        expect(spectator.joinApproved).to.equal(false);
+        expect(spectator.role).to.equal(engineModule.playerRole.SPECTATOR);
+        engine.acceptJoinRequest(players[0].playerId, spectator.playerId);
+        expect(spectator.joinApproved).to.equal(false);
+        engine.acceptJoinRequest(players[1].playerId, spectator.playerId);
+        expect(spectator.joinApproved).to.equal(true);
 
         players[0].hand = [{ id: "round-one-high", type: "number", color: "#ff0000", number: 2 }];
         players[1].hand = [{ id: "round-one-low", type: "number", color: "#ff0000", number: 1 }];
@@ -375,15 +376,12 @@ describe("RAGE game engine", function() {
         engine.playCard(players[0].playerId, "round-one-high");
         engine.playCard(players[1].playerId, "round-one-low");
 
-        expect(approved.role).to.equal(engineModule.playerRole.PLAYER);
-        expect(approved.score).to.equal(Math.round(
+        expect(spectator.role).to.equal(engineModule.playerRole.PLAYER);
+        expect(spectator.score).to.equal(Math.round(
             (players[0].score + players[1].score) / 2
         ));
-        expect(approved.roundScore).to.equal(0);
-        expect(approved.tricksWon).to.equal(0);
-        expect(expired.joinRequested).to.equal(false);
-        expect(engine.drainEvents().map(function(event) { return event.type; }))
-            .to.include("joinRequestExpired");
+        expect(spectator.roundScore).to.equal(0);
+        expect(spectator.tricksWon).to.equal(0);
     });
 
     it("keeps an approved spectator queued at capacity and admits them when the cap expands", function() {
@@ -420,11 +418,13 @@ describe("RAGE game engine", function() {
         expect(spectator.tricksWon).to.equal(0);
     });
 
-    it("expires an unapproved request when the last round ends without another deal", function() {
+    it("promotes a requesting spectator when the game ends", function() {
         var engine = createEngine();
         var players = addReadyPlayers(engine, ["first", "second"]);
         var spectator = engine.addSpectator("last-round-token", "Last round");
         engine.requestJoin(spectator.playerId);
+        engine.acceptJoinRequest(players[0].playerId, spectator.playerId);
+        engine.acceptJoinRequest(players[1].playerId, spectator.playerId);
         players[0].hand = [{ id: "last-high", type: "number", color: "#ff0000", number: 1 }];
         players[1].hand = [{ id: "last-low", type: "number", color: "#ff0000", number: 0 }];
         engine.recordBid(players[0].playerId, 0);
@@ -434,7 +434,7 @@ describe("RAGE game engine", function() {
 
         expect(engine.state.phase).to.equal("lobby");
         expect(spectator.joinRequested).to.equal(false);
-        expect(spectator.role).to.equal(engineModule.playerRole.SPECTATOR);
+        expect(spectator.role).to.equal(engineModule.playerRole.PLAYER);
     });
 
     it("hides a player's card during a zero-card bidding round only", function() {
@@ -691,18 +691,106 @@ describe("RAGE game engine", function() {
         expect(players[0].hand).to.deep.equal([]);
     });
 
-    it("requires a disconnected player to block progress before removal", function() {
+    it("requires two removal votes for a disconnected player blocking the turn", function() {
         var now = 1000;
         var engine = createEngine({ now: function() { return now; } });
-        var players = addReadyPlayers(engine, ["first", "second"]);
-        engine.recordBid(players[0].playerId, 0);
-        engine.recordBid(players[1].playerId, 0);
-        engine.disconnectPlayer(players[0].playerId);
+        var players = addReadyPlayers(engine, ["first", "second", "third"]);
+        players.forEach(function(player) {
+            engine.recordBid(player.playerId, 0);
+        });
+        var target = players[2];
+        engine.disconnectPlayer(target.playerId);
+        engine.state.currentTurn = target.playerId;
         now += 500;
-        expect(engine.removalEligibility(players[1].playerId, players[0].playerId).eligible)
+        expect(engine.removalEligibility(players[0].playerId, target.playerId).eligible)
             .to.equal(true);
+        engine.removePlayer(players[0].playerId, target.playerId);
+        expect(target.status).to.equal(engineModule.playerStatus.DISCONNECTED);
+        engine.removePlayer(players[1].playerId, target.playerId);
+        expect(target.status).to.equal(engineModule.playerStatus.REMOVED);
+    });
+
+    it("allows lobby players to become spectators while keeping two players ready", function() {
+        var engine = createEngine({
+            options: {
+                cardsForRounds: [1],
+                cardOptions: { colors: ["#ff0000", "#0000ff"], numPerSuit: 4 }
+            }
+        });
+        var players = ["first", "second", "third", "fourth", "fifth"].map(function(name) {
+            return engine.addPlayer(name, name);
+        });
+        engine.setReady(players[0].playerId, true);
+        engine.setReady(players[1].playerId, true);
+        engine.setReady(players[2].playerId, true);
+
+        engine.makeSpectator(players[4].playerId, players[4].playerId);
+        expect(players[4].role).to.equal(engineModule.playerRole.SPECTATOR);
+        expect(function() {
+            engine.makeSpectator(players[0].playerId, players[1].playerId);
+        }).to.not.throw();
+        expect(function() {
+            engine.makeSpectator(players[0].playerId, players[2].playerId);
+        }).to.throw("two players must remain ready");
+        engine.makeSpectator(players[0].playerId, players[3].playerId);
+        expect(players[3].role).to.equal(engineModule.playerRole.SPECTATOR);
+        expect(players[4].role).to.equal(engineModule.playerRole.SPECTATOR);
+
+        var twoReadyEngine = createEngine();
+        var twoReady = ["one", "two", "three"].map(function(name) {
+            return twoReadyEngine.addPlayer(name, name);
+        });
+        twoReadyEngine.setReady(twoReady[0].playerId, true);
+        twoReadyEngine.setReady(twoReady[1].playerId, true);
+        twoReadyEngine.makeSpectator(twoReady[0].playerId, twoReady[2].playerId);
+        expect(twoReady[2].role).to.equal(engineModule.playerRole.SPECTATOR);
+    });
+
+    it("lets a spectator rejoin the lobby immediately without approval", function() {
+        var engine = createEngine();
+        var spectator = engine.addSpectator("rejoining-token", "Rejoining");
+
+        engine.requestJoin(spectator.playerId);
+
+        expect(spectator.role).to.equal(engineModule.playerRole.PLAYER);
+        expect(spectator.joinRequested).to.equal(false);
+        expect(spectator.joinApprovals).to.deep.equal([]);
+        expect(engine.state.phase).to.equal("lobby");
+    });
+
+    it("removes disconnected lobby players without leaving the lobby or requiring a grace period", function() {
+        var engine = createEngine({ gracePeriodMs: 60000 });
+        var players = ["first", "second", "third"].map(function(name) {
+            return engine.addPlayer(name, name);
+        });
+        engine.disconnectPlayer(players[0].playerId);
+
         engine.removePlayer(players[1].playerId, players[0].playerId);
+
+        expect(engine.state.phase).to.equal("lobby");
+        expect(engine.state.currentTurn).to.equal(null);
         expect(players[0].status).to.equal(engineModule.playerStatus.REMOVED);
+        expect(players[1].hand).to.deep.equal([]);
+        expect(players[2].hand).to.deep.equal([]);
+    });
+
+    it("requires two other connected players to remove a disconnected player who was ready", function() {
+        var engine = createEngine({ gracePeriodMs: 60000 });
+        var players = ["first", "second", "third", "fourth"].map(function(name) {
+            return engine.addPlayer(name, name);
+        });
+        engine.setReady(players[0].playerId, true);
+        engine.disconnectPlayer(players[0].playerId);
+        expect(engine.getUserList(players[1].playerId)[0].wasReadyAtDisconnect)
+            .to.equal(true);
+
+        engine.removePlayer(players[1].playerId, players[0].playerId);
+        expect(players[0].status).to.equal(engineModule.playerStatus.DISCONNECTED);
+        expect(engine.getUserList(players[2].playerId)[0].removalApprovalCount).to.equal(1);
+        engine.removePlayer(players[2].playerId, players[0].playerId);
+
+        expect(players[0].status).to.equal(engineModule.playerStatus.REMOVED);
+        expect(engine.state.phase).to.equal("lobby");
     });
 
     it("allows removal of a disconnected final bidder after the grace period", function() {
@@ -717,7 +805,72 @@ describe("RAGE game engine", function() {
         expect(engine.removalEligibility(players[0].playerId, players[2].playerId).eligible)
             .to.equal(true);
         engine.removePlayer(players[0].playerId, players[2].playerId);
+        expect(players[2].status).to.equal(engineModule.playerStatus.DISCONNECTED);
+        engine.removePlayer(players[1].playerId, players[2].playerId);
+        expect(players[2].status).to.equal(engineModule.playerStatus.REMOVED);
         expect(engine.state.phase).to.equal("playing");
+    });
+
+    it("requires a simple majority to remove a disconnected player during a game", function() {
+        var now = 1000;
+        var engine = createEngine({
+            now: function() { return now; },
+            gracePeriodMs: 0,
+            options: {
+                cardsForRounds: [1],
+                cardOptions: { colors: ["#ff0000", "#0000ff"], numPerSuit: 4 }
+            }
+        });
+        var players = addReadyPlayers(engine, ["one", "two", "three", "four", "five"]);
+        var target = players[4];
+        engine.state.phase = "playing";
+        engine.state.currentTurn = target.playerId;
+        engine.disconnectPlayer(target.playerId);
+        now += 1;
+
+        engine.removePlayer(players[0].playerId, target.playerId);
+        engine.removePlayer(players[1].playerId, target.playerId);
+        expect(target.status).to.equal(engineModule.playerStatus.DISCONNECTED);
+        expect(engine.getUserList(players[0].playerId).filter(function(player) {
+            return player.id === target.publicId;
+        })[0].removalApprovalRequired).to.equal(3);
+
+        engine.removePlayer(players[2].playerId, target.playerId);
+        expect(target.status).to.equal(engineModule.playerStatus.REMOVED);
+    });
+
+    it("places mid-game joiners after the current turn sequence when removing a player", function() {
+        var engine = createEngine({
+            gracePeriodMs: 0,
+            options: {
+                cardsForRounds: [1, 1],
+                cardOptions: { colors: ["#ff0000", "#0000ff"], numPerSuit: 4 }
+            }
+        });
+        var players = addReadyPlayers(engine, ["first", "second", "third", "fourth"]);
+        var disconnected = players[1];
+        engine.state.phase = "playing";
+        engine.state.currentTurn = disconnected.playerId;
+        engine.disconnectPlayer(disconnected.playerId);
+        engine.removePlayer(players[0].playerId, disconnected.playerId);
+        engine.removePlayer(players[2].playerId, disconnected.playerId);
+
+        var joiner = engine.addSpectator("joiner-token", "Joiner");
+        engine.requestJoin(joiner.playerId);
+        engine.acceptJoinRequest(players[0].playerId, joiner.playerId);
+        engine.acceptJoinRequest(players[2].playerId, joiner.playerId);
+        engine.startRound();
+        [players[0], players[2], players[3], joiner].forEach(function(player) {
+            engine.recordBid(player.playerId, 0);
+        });
+
+        engine.state.currentTurn = players[3].playerId;
+        engine.disconnectPlayer(players[3].playerId);
+        engine.removePlayer(players[0].playerId, players[3].playerId);
+        engine.removePlayer(players[2].playerId, players[3].playerId);
+
+        expect(engine.state.currentTurn).to.equal(joiner.playerId);
+        expect(joiner.seat).to.equal(2);
     });
 
     it("allows a strict majority to substitute a waiting spectator for a removed player", function() {
@@ -741,6 +894,9 @@ describe("RAGE game engine", function() {
             engine.recordBid(player.playerId, 0);
         });
         engine.removePlayer(players[1].playerId, target.playerId);
+        expect(target.status).to.equal(engineModule.playerStatus.DISCONNECTED);
+        engine.removePlayer(players[2].playerId, target.playerId);
+        expect(target.status).to.equal(engineModule.playerStatus.REMOVED);
 
         expect(function() {
             engine.substituteSpectator(

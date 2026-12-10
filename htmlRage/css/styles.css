@@ -35,14 +35,50 @@ body {
 	margin-top:12px;
 }
 
-.wild-editor-content select,
-.wild-editor-content input {
+.wild-editor-content input[type="number"] {
 	width:100%;
 	min-height:40px;
 	margin-top:4px;
 }
 
-.wild-editor-content button {
+.wild-color-label {
+	margin-top:12px;
+}
+
+#wildColorChoices {
+	display:flex;
+	flex-wrap:wrap;
+	gap:8px;
+	margin-top:4px;
+}
+
+.wild-color-choice {
+	display:flex;
+	align-items:center;
+	gap:8px;
+	min-height:44px;
+	margin:0;
+	padding:6px 10px;
+	border:2px solid #555555;
+	border-radius:4px;
+	background:#ffffff;
+	color:#111111;
+	cursor:pointer;
+}
+
+.wild-color-choice[aria-pressed="true"] {
+	outline:3px solid #2266cc;
+	outline-offset:1px;
+}
+
+.wild-color-swatch {
+	display:block;
+	width:30px;
+	height:26px;
+	border:1px solid #000000;
+}
+
+#submitWild {
 	margin-top:16px;
 	min-height:40px;
 }
@@ -157,6 +193,22 @@ tr:nth-child(even) {
 
 #lobbyControls input {
 	max-width: 180px;
+}
+
+#spectatorNameControls {
+	display:none;
+	align-items:center;
+	flex-wrap:wrap;
+	gap:6px;
+	padding:8px;
+	background:#555555;
+	color:#ffffff;
+	font:14px Arial, sans-serif;
+}
+
+#spectatorNameControls input {
+	min-width:0;
+	max-width:140px;
 }
 
 #gameBoard {
@@ -396,14 +448,16 @@ tr:nth-child(even) {
 	color:#1e293b;
 }
 
-#activityBadge {
+#activityBadge,
+#chatBadge {
 	display:inline-block;
 	min-width:0;
 	margin-left:3px;
 	color:#d92d35;
 }
 
-#activityBadge:not(:empty) {
+#activityBadge:not(:empty),
+#chatBadge:not(:empty) {
 	min-width:16px;
 	padding:1px 4px;
 	border-radius:10px;
